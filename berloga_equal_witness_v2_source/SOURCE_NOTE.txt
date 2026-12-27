@@ -1,0 +1,9 @@
+Public source snapshot for BERLOGA Equal Witness v2.
+This archive is a proposed update plus the local integration reference, not an export of the live VPS.
+For reproducible local tests: install Python 3.12+ and Node.js 22+; then run:
+  python -m pip install -r requirements.txt
+  npm ci --ignore-scripts --prefix observer
+  python test_protocol.py
+  python test_system.py
+The system test uses fake Telegram and a real public drand beacon. No bot token is required.
+Read PROTOCOL.md and VERIFY.md for the verifier and the same-server trust limitations.

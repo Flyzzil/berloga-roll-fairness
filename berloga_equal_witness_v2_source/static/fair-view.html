@@ -1,0 +1,45 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BERLOGA · независимая проверка</title>
+<style>body{font:16px/1.6 system-ui;background:#111b2b;color:#e5eee9;max-width:980px;margin:32px auto;padding:0 20px}input,button,textarea{font:inherit;background:#25394a;color:inherit;border:1px solid #849d9c;border-radius:8px;padding:10px;box-sizing:border-box;max-width:100%}input[type=text],textarea{width:100%}button,a{color:#c9f8d7}button{cursor:pointer;margin:8px 8px 8px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#20313e;padding:16px}label{display:block;margin:18px 0 6px}.note{border-left:3px solid #f1ce96;padding-left:14px}small{color:#bccac7}a{overflow-wrap:anywhere}</style>
+<h1>Публикации и проверка роллов</h1><p class="note">Список, хеш и номер будущего выпуска drand публикуются на сайте до выбора. Сохраните пакет и хеш ДО времени выпуска. Владелец сайта может изменить свою историю: серверная дата не является независимым доказательством времени. Если пакет получен после ролла, проверка подтверждает соответствие результата данным, но не отсутствие подмены истории.</p>
+<p>Этот файл можно сохранить и открыть без сайта BERLOGA. Для загрузки официальной библиотеки проверки и выпуска drand нужен интернет.</p>
+<label>Пакет ролла JSON</label><input id="file" type="file" accept=".json,application/json"><button id="download">Скачать пакет ролла</button><button id="html">Скачать проверяющий HTML</button>
+<label>Хеш, самостоятельно сохранённый ДО выпуска случайности</label><input id="commit" type="text" placeholder="64 шестнадцатеричных символа — из ранее сохранённой фиксации">
+<button id="check">Проверить подпись и пересчитать</button><p id="status" role="status">Загрузи пакет или дождись загрузки события.</p><pre id="details"></pre>
+<h2>Публичный журнал</h2><p><a id="journal" href="/api/fair-journal" target="_blank" rel="noopener">Последние события, отмены и ошибки</a></p>
+<script type="module">
+const CHAIN='52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971';
+const KEY='83cf0f2896adee7eb8b5f01fcad3912212c437e0073e911fb90022d3e760183c8c4b450b6a0a6c3ac6a5776a2d1064510d1fec758c921cc22b0e17e63aaf4bcb5ed66304de9cf809bd274ca73bab4af5a6e9c76a4bc09e76eae8991ef5ece45a';
+const $=id=>document.getElementById(id);let packet=null;
+const enc=new TextEncoder(),hex=b=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
+const bytes=s=>{if(typeof s!=='string'||s.length%2||!/^[a-f0-9]+$/i.test(s))throw Error('Некорректный hex');return Uint8Array.from(s.match(/../g),x=>parseInt(x,16))};
+const concat=(...arrays)=>{const a=new Uint8Array(arrays.reduce((n,x)=>n+x.length,0));let o=0;for(const x of arrays){a.set(x,o);o+=x.length}return a};
+const hash=async b=>new Uint8Array(await crypto.subtle.digest('SHA-256',b));
+function save(name,text,type){const url=URL.createObjectURL(new Blob([text],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}
+function show(){if(!packet)return;const s=JSON.parse(packet.snapshot_json);$('details').textContent=JSON.stringify({id:packet.id,status:packet.status,commit_reported_by_server:packet.commit,round:s.round,beacon_time_utc:new Date((1692803367+(s.round-1)*3)*1000).toISOString(),mode:s.mode,kind:s.kind,sector_count:s.pool.length,pick_count:s.pick_count,pool:s.pool,selected_reported_by_server:packet.selected},null,2);$('status').textContent='Пакет загружен. Введи ранее сохранённый хеш для проверки.'}
+$('file').onchange=async e=>{try{packet=JSON.parse(await e.target.files[0].text());show()}catch(e){$('status').textContent=e.message}};
+$('download').onclick=()=>{if(packet)save('berloga-fair-'+packet.id+'.json',JSON.stringify(packet,null,2),'application/json')};
+$('html').onclick=()=>save('berloga-independent-verifier.html','<!doctype html>\n'+document.documentElement.outerHTML,'text/html');
+$('check').onclick=async()=>{
+ try{
+  if(!packet)throw Error('Сначала загрузи пакет');const expected=$('commit').value.trim().toLowerCase();if(!/^[a-f0-9]{64}$/.test(expected))throw Error('Нужен ранее сохранённый хеш');
+  const actual=hex(await hash(enc.encode(packet.snapshot_json)));if(actual!==expected)throw Error('ОШИБКА: данные не соответствуют внешнему хешу');
+  const s=JSON.parse(packet.snapshot_json);if(s.protocol!=='berloga-public-draw-v1'||s.chain!==CHAIN||!Number.isSafeInteger(s.round)||s.round<1)throw Error('Неизвестный протокол или сеть');
+  if(!Array.isArray(s.pool)||!s.pool.length||!Number.isInteger(s.pick_count)||s.pick_count<1||s.pick_count>s.pool.length)throw Error('Неверные параметры списка');
+  if(!['plus','code','custom'].includes(s.mode)||s.pool.some(x=>typeof x.id!=='string'||typeof x.name!=='string'))throw Error('Неверный формат участников');
+  if(new Set(s.pool.map(x=>x.id)).size!==s.pool.length)throw Error('Повтор идентификатора сектора/участника');
+  $('status').textContent='Проверяю BLS-подпись drand официальной библиотекой…';
+  const {HttpCachingChain,HttpChainClient,fetchBeacon}=await import('https://esm.sh/drand-client@1.4.2?bundle');
+  const opts={disableBeaconVerification:false,noCache:true,chainVerificationParams:{chainHash:CHAIN,publicKey:KEY}};
+  const beacon=await fetchBeacon(new HttpChainClient(new HttpCachingChain('https://api.drand.sh/'+CHAIN,opts),opts),s.round);
+  if(packet.beacon&&(packet.beacon.randomness!==beacon.randomness||packet.beacon.signature!==beacon.signature))throw Error('Сохранённый выпуск отличается от независимо проверенного drand');
+  const seed=await hash(concat(enc.encode('BERLOGA-PUBLIC-DRAW-V1\0'),bytes(actual),bytes(beacon.randomness)));let counter=0n;
+  async function index(n){const N=BigInt(n),limit=((1n<<256n)/N)*N;while(true){const c=new Uint8Array(8);new DataView(c.buffer).setBigUint64(0,counter++);const v=BigInt('0x'+hex(await hash(concat(seed,c))));if(v<limit)return Number(v%N)}}
+  const remaining=s.pool.map((_,i)=>i),selected=[];
+  for(let i=0;i<s.pick_count;i++)selected.push(s.pool[remaining.splice(await index(remaining.length),1)[0]]);
+  if(packet.selected&&JSON.stringify(selected)!==JSON.stringify(packet.selected))throw Error('ОШИБКА: сохранённый результат не совпадает с пересчётом');
+  $('status').textContent='Подпись drand проверена. Список соответствует введённому сохранённому хешу. Результат пересчитан независимо.';
+  $('details').textContent=JSON.stringify({selected,round:beacon.round,randomness:beacon.randomness,commit:actual,publication_timing:'Проверь, что ты сохранил этот хеш ДО времени выпуска drand. Публикация только на нашем сайте не доказывает время фиксации и не исключает изменения истории владельцем.'},null,2);
+ }catch(e){$('status').textContent='Проверка не завершена: '+e.message}
+};
+const match=location.pathname.match(/^\/fair\/(\d+)$/);if(match&&match[1]==='0'){try{const r=await fetch('/api/fair-journal',{cache:'no-store'});const j=await r.json();$('status').textContent='Последние публичные события. Сохраняй пакеты и хеши до выпуска drand.';for(const e of j.events){const p=document.createElement('p'),a=document.createElement('a');a.href='/fair/'+e.id;a.textContent='#'+e.id+' · '+e.status+' · '+e.commit_hash;p.append(a);$('details').before(p)}}catch(e){$('status').textContent=e.message}}else if(match){try{const r=await fetch('/api/fair/'+match[1],{cache:'no-store'});if(!r.ok)throw Error('Событие недоступно');packet=await r.json();show()}catch(e){$('status').textContent=e.message}}else $('journal').href='https://bearsberlogaroll.space/api/fair-journal';
+</script></html>

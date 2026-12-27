@@ -1,0 +1,65 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BERLOGA · проверка equal-v2</title>
+<style>body{font:16px/1.6 system-ui;background:#111b2b;color:#e5eee9;max-width:1000px;margin:32px auto;padding:0 20px}input,button{font:inherit;background:#25394a;color:inherit;border:1px solid #849d9c;border-radius:8px;padding:10px;box-sizing:border-box;max-width:100%}input[type=text]{width:100%}button{cursor:pointer;margin:8px 8px 8px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#20313e;padding:16px}label{display:block;margin:18px 0 6px}.note{border-left:3px solid #f1ce96;padding-left:14px}a{color:#c9f8d7;overflow-wrap:anywhere}.history{margin:12px 0;padding:12px;border:1px solid #758f8d;border-radius:8px}</style>
+<h1>Проверяемые вращения · equal-v2</h1><p class="note">Каждый ник/аккаунт — одна позиция. Регистрация списка публикуется HelperBerloga в <a href="https://t.me/bearlogaroll">@bearlogaroll</a>. Раунд — первый drand Quicknet не раньше 15 секунд от времени сообщения Telegram.</p>
+<p class="note"><b>Наблюдатель размещён на том же сервере.</b> Он отдельно считает результат, но администратор сервера имеет доступ к обеим системам. Telegram не выдаёт криптографически подписанную квитанцию времени: сообщение и его дату нужно сверять с площадкой/сохранённой записью. Подпись наблюдателя подтверждает его запись относительно закреплённого ключа, а не физическую независимость сервера.</p>
+<p>Для самостоятельной проверки сохраните JSON и этот HTML. Они работают без BERLOGA; интернет нужен для библиотек RFC 8785, проверки подписи и drand.</p>
+<label>Пакет наблюдателя JSON</label><input id="file" type="file" accept=".json,application/json"><button id="download">Скачать JSON</button><button id="html">Скачать проверяющий HTML</button>
+<label>Закреплённый публичный ключ наблюдателя из регистрации Telegram</label><input id="key" type="text" placeholder="64 hex-символа — не подставляется из проверяемого пакета автоматически">
+<label>Хеш списка, сохранённый из Telegram до выпуска случайности</label><input id="hash" type="text" placeholder="64 hex-символа">
+<button id="check">Проверить и пересчитать</button><p id="status" role="status">Загрузите пакет или выберите вращение ниже.</p><pre id="details"></pre>
+<section id="history"></section><button id="more" hidden>Ещё вращения</button>
+<script type="module">
+const CHAIN='52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971';
+const DRAND_KEY='83cf0f2896adee7eb8b5f01fcad3912212c437e0073e911fb90022d3e760183c8c4b450b6a0a6c3ac6a5776a2d1064510d1fec758c921cc22b0e17e63aaf4bcb5ed66304de9cf809bd274ca73bab4af5a6e9c76a4bc09e76eae8991ef5ece45a';
+const $=id=>document.getElementById(id),enc=new TextEncoder();let packet=null,before=Number.MAX_SAFE_INTEGER;
+const hex=b=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
+const bytes=s=>{if(typeof s!=='string'||s.length%2||!/^[a-f0-9]+$/i.test(s))throw Error('Неверный hex');return Uint8Array.from(s.match(/../g),x=>parseInt(x,16))};
+const hash=async b=>new Uint8Array(await crypto.subtle.digest('SHA-256',b));
+const concat=(...arrays)=>{const a=new Uint8Array(arrays.reduce((n,x)=>n+x.length,0));let o=0;for(const x of arrays){a.set(x,o);o+=x.length}return a};
+function save(name,text,type){const u=URL.createObjectURL(new Blob([text],{type})),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),2000)}
+function show(){if(!packet)return;$('details').textContent=JSON.stringify(packet.body,null,2);$('status').textContent='Пакет загружен. Сверьте ключ, хеш и сообщение регистрации в Telegram.'}
+$('file').onchange=async e=>{try{packet=JSON.parse(await e.target.files[0].text());show()}catch(e){$('status').textContent=e.message}};
+$('download').onclick=()=>{if(packet)save('berloga-equal-'+packet.body.sequence+'.json',JSON.stringify(packet,null,2),'application/json')};
+$('html').onclick=()=>save('berloga-equal-verifier.html','<!doctype html>\n'+document.documentElement.outerHTML,'text/html');
+$('check').onclick=async()=>{
+ try{
+  if(!packet)throw Error('Нет пакета');const key=$('key').value.trim().toLowerCase(),expected=$('hash').value.trim().toLowerCase();
+  if(!/^[a-f0-9]{64}$/.test(key)||!/^[a-f0-9]{64}$/.test(expected))throw Error('Нужны закреплённые ключ и хеш из Telegram');
+  $('status').textContent='Проверяю RFC 8785, подпись наблюдателя и drand…';
+  const {default:canonicalize}=await import('https://esm.sh/canonicalize@2.1.0?bundle');
+  const b=packet.body;if(b.algorithm!=='berloga-equal-v2'||b.chain!==CHAIN)throw Error('Неизвестный алгоритм/сеть');
+  if(packet.public_key!==key)throw Error('Ключ пакета отличается от закреплённого');
+  const publicKey=await crypto.subtle.importKey('raw',bytes(key),{name:'Ed25519'},false,['verify']);
+  if(!await crypto.subtle.verify('Ed25519',publicKey,bytes(packet.signature),enc.encode(canonicalize(b))))throw Error('Подпись записи наблюдателя неверна');
+  if(!['custom','plus','code'].includes(b.payload.mode))throw Error('Неизвестный режим');
+  const pool=b.payload.pool,ids=new Set(),names=new Set();
+  if(!Array.isArray(pool)||!pool.length||!Number.isInteger(b.payload.pick_count)||b.payload.pick_count<1||b.payload.pick_count>pool.length)throw Error('Неверный список/количество');
+  for(const x of pool){
+   if(Object.keys(x).sort().join(',')!=='id,name'||typeof x.id!=='string'||!x.id||typeof x.name!=='string'||!x.name.trim()||x.name!==x.name.trim().normalize('NFC'))throw Error('Неверный участник');
+   const nk=x.name.normalize('NFC').toLocaleLowerCase('ru-RU');if(ids.has(x.id)||(b.payload.mode==='custom'&&names.has(nk)))throw Error('Повтор участника');ids.add(x.id);names.add(nk);
+  }
+  const h=hex(await hash(enc.encode(canonicalize(pool))));if(h!==expected||h!==b.list_hash)throw Error('Хеш списка не совпадает с сохранённым');
+  const reg=b.registration;if(!reg||!Number.isInteger(reg.date)||!Number.isInteger(reg.edit_date))throw Error('Регистрация отсутствует');
+  const round=Math.ceil((reg.date+15-1692803367)/3)+1,when=1692803367+(round-1)*3;
+  if(reg.round!==round||reg.round_time!==when||reg.edit_date>=when)throw Error('Нарушено правило будущего раунда/срок публикации');
+  const {HttpCachingChain,HttpChainClient,fetchBeacon}=await import('https://esm.sh/drand-client@1.4.2?bundle');
+  const opts={disableBeaconVerification:false,noCache:true,chainVerificationParams:{chainHash:CHAIN,publicKey:DRAND_KEY}};
+  const beacon=await fetchBeacon(new HttpChainClient(new HttpCachingChain('https://api.drand.sh/'+CHAIN,opts),opts),round);
+  const raw=bytes(beacon.randomness),left=pool.map((_,i)=>i),indices=[];let counter=0n;
+  while(indices.length<b.payload.pick_count){
+   const c=new Uint8Array(8);new DataView(c.buffer).setBigUint64(0,counter);
+   const block=counter===0n?raw:await hash(concat(enc.encode('BERLOGA-EQUAL-V2\0'),raw,c));counter++;
+   const n=BigInt(left.length),x=BigInt('0x'+hex(block)),limit=((1n<<256n)/n)*n;if(x>=limit)continue;
+   indices.push(left.splice(Number(x%n),1)[0]);
+  }
+  const winners=indices.map(i=>pool[i]),same=(a,c)=>canonicalize(a)===canonicalize(c);
+  if(b.observer_result){if(!same(b.observer_result.winners,winners)||!same(b.observer_result.indices,indices)||b.observer_result.beacon.signature!==beacon.signature)throw Error('Расчёт/выпуск наблюдателя отличается')}
+  const wheelMatches=b.wheel_claim?same(b.wheel_claim,{indices,winners}):null;
+  $('status').textContent=wheelMatches===false?'ОШИБКА: результат колеса отличается от пересчёта':wheelMatches===true?'Подписи, JCS-хеш, правило раунда и оба результата совпали.':'Подписи, JCS-хеш и правило раунда проверены; завершённый результат колеса не получен.';
+  $('details').textContent=JSON.stringify({winners,positions_one_based:indices.map(i=>i+1),participants:pool.length,equal_chance_percent:100/pool.length,round,randomness:beacon.randomness,list_hash:h,wheelMatches,registration:reg,limitations:'Время сверено с данными, засвидетельствованными наблюдателем через Telegram API. Проверьте сообщение на площадке. Наблюдатель находится на одном сервере с колесом и не независим от его администратора. Сверьте число выборов, тип, версию алгоритма и время с ранней регистрацией в Telegram. Подписи не доказывают полноту исходного списка или отсутствие сговора.'},null,2);
+ }catch(e){$('status').textContent='Проверка не завершена: '+e.message}
+};
+async function history(){try{const r=await fetch('/api/equal/events?before='+before,{cache:'no-store'});if(!r.ok)throw Error('История недоступна');const data=await r.json();for(const e of data.events){const item=document.createElement('div');item.className='history';const a=document.createElement('a');a.href='/fair-v2/'+e.id;a.textContent='#'+e.seq+' · '+e.state+' · '+e.list_hash;item.append(a);if(e.error){const p=document.createElement('p');p.textContent=e.error;item.append(p)}$('history').append(item);before=Math.min(before,e.seq)}$('more').hidden=data.events.length<100}catch(e){$('status').textContent=e.message}}
+$('more').onclick=history;
+const match=location.pathname.match(/^\/fair-v2\/([a-f0-9-]{36})$/);if(match){try{const r=await fetch('/api/equal/events/'+match[1],{cache:'no-store'});if(!r.ok)throw Error('Событие недоступно');packet=await r.json();show()}catch(e){$('status').textContent=e.message}}else if(location.protocol!=='file:')await history();
+</script></html>
